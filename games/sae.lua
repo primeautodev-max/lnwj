@@ -70,52 +70,84 @@ local RARITY_COLOR = {
     LightDark = Color3.fromRGB(255,60,180),
 }
 
+-- ใช้ Rank จาก Assets.Directory[cat].Rarity.Rank โดยตรง
+-- ตารางนี้ใช้เป็น fallback เท่านั้น
 local RARITY_RANK = {
     Common=1, Uncommon=2, Rare=3, Epic=4,
-    Legendary=5, Divine=6, Titan=7, LightDark=8,
+    Legendary=5, Mythic=6, Cosmic=7, Secret=8, Eternal=9, Divine=10,
+}
+local RARITY_COLOR = {
+    Common    = Color3.fromRGB(180,180,180),
+    Uncommon  = Color3.fromRGB(80,220,80),
+    Rare      = Color3.fromRGB(80,120,255),
+    Epic      = Color3.fromRGB(180,80,255),
+    Legendary = Color3.fromRGB(255,165,0),
+    Mythic    = Color3.fromRGB(255,60,60),
+    Cosmic    = Color3.fromRGB(0,220,220),
+    Secret    = Color3.fromRGB(255,0,180),
+    Eternal   = Color3.fromRGB(255,215,80),
+    Divine    = Color3.fromRGB(255,255,255),
+}
+local RARITY_LABEL = {
+    Common="Common", Uncommon="Uncommon", Rare="Rare", Epic="Epic",
+    Legendary="Legend", Mythic="Mythic", Cosmic="Cosmic",
+    Secret="Secret", Eternal="Eternal", Divine="Divine",
 }
 
 local minRarity    = 1       -- 1=Any
 local priorityMode = "near"  -- "near"|"rare"|"smart"
 
-local fieldEggCache = {}  -- uid -> rarity
+-- uid -> {rarity, rank, cat, area}
+local fieldEggCache = {}
+
 local function refreshFieldEggCache()
     local ok, data = pcall(function() return ES.ReadFieldEggs().Records end)
     if not ok or not data then return end
     for _, r in data do
-        local rarity = "?"
+        local rarity, rank = "?", 1
         if Assets and r.AssetCategory then
             pcall(function()
-                rarity = Assets.Directory[r.AssetCategory].Rarity._id
+                local d = Assets.Directory[r.AssetCategory]
+                rarity = d.Rarity._id
+                rank   = d.Rarity.Rank or RARITY_RANK[rarity] or 1
             end)
         end
-        fieldEggCache[r.Uid] = rarity
+        fieldEggCache[r.Uid] = {
+            rarity = rarity, rank = rank,
+            cat    = r.AssetCategory or "?",
+            area   = r.AreaId or "?",
+        }
     end
 end
 
+-- scans workspace.AreaEggSlotsClient — uid-named items = ALL egg slots
+-- items starting with "FirstAreaEgg_{myId}" are ours, everything else = stealable
 local function getEnemyEggs()
-    local myId  = tostring(lp.UserId)
-    local hrp   = getHRP(); if not hrp then return {} end
-    local renders = workspace:FindFirstChild("PlacedEggRenders"); if not renders then return {} end
+    local myId     = tostring(lp.UserId)
+    local hrp      = getHRP(); if not hrp then return {} end
+    local slotRoot = workspace:FindFirstChild("AreaEggSlotsClient"); if not slotRoot then return {} end
     local list = {}
-    for _, egg in renders:GetChildren() do
-        local ownerId, uid = egg.Name:match("^(%d+)_(.+)$")
-        if ownerId and uid and ownerId ~= myId then
-            local hitbox = egg:FindFirstChild("Hitbox")
-            local pos    = hitbox and hitbox.Position or egg:GetPivot().Position
-            local rarity = fieldEggCache[uid] or "?"
-            local ownerName = ownerId
-            for _, p in Players:GetPlayers() do
-                if tostring(p.UserId) == ownerId then ownerName = p.Name; break end
-            end
-            local rank = RARITY_RANK[rarity] or 1
-            if rank >= minRarity then
-                table.insert(list, {
-                    uid=uid, pos=pos, rarity=rarity, rank=rank,
-                    owner=ownerName, dist=math.round((hrp.Position - pos).Magnitude),
-                })
-            end
-        end
+    for _, v in slotRoot:GetChildren() do
+        -- skip own FirstAreaEgg slots
+        if v.Name:match("^FirstAreaEgg_"..myId) then continue end
+        -- skip non-uid items (other players' FirstAreaEgg or unrelated)
+        if v.Name:match("^FirstAreaEgg") then continue end
+        local hitbox = v:FindFirstChild("Hitbox"); if not hitbox then continue end
+        local uid    = v.Name
+        local info   = fieldEggCache[uid]
+        if not info then continue end
+        local rank   = info.rank or 1
+        if rank < minRarity then continue end
+        local dist = math.round((hrp.Position - hitbox.Position).Magnitude)
+        table.insert(list, {
+            uid    = uid,
+            pos    = hitbox.Position,
+            rarity = info.rarity,
+            rank   = rank,
+            cat    = info.cat,
+            area   = info.area,
+            dist   = dist,
+        })
     end
     if priorityMode == "rare" then
         table.sort(list, function(a,b)
@@ -124,8 +156,8 @@ local function getEnemyEggs()
         end)
     elseif priorityMode == "smart" then
         table.sort(list, function(a,b)
-            local sa = a.rank * 25 - a.dist * 0.08
-            local sb = b.rank * 25 - b.dist * 0.08
+            local sa = a.rank * 30 - a.dist * 0.05
+            local sb = b.rank * 30 - b.dist * 0.05
             return sa > sb
         end)
     else
@@ -136,15 +168,9 @@ end
 
 -- ======= HOME & PLOT =======
 local function getHomePos()
-    local myId = tostring(lp.UserId)
-    local renders = workspace:FindFirstChild("PlacedEggRenders"); if not renders then return nil end
-    local sum, n = Vector3.zero, 0
-    for _, egg in renders:GetChildren() do
-        if egg.Name:match("^(%d+)_") == myId then
-            local h = egg:FindFirstChild("Hitbox"); if h then sum+=h.Position; n+=1 end
-        end
-    end
-    return n>0 and (sum/n) or nil
+    local plot = getMyPlot(); if not plot then return nil end
+    local cp = plot:FindFirstChild("CenterPoint") or plot:FindFirstChild("SpawnPoint")
+    return cp and cp.Position or nil
 end
 
 local function getMyPlot()
@@ -252,7 +278,7 @@ local function stealLoop()
         local eggs = getEnemyEggs()
         if #eggs==0 then setStatus("รอไข่ศัตรู... (0 ไข่)"); task.wait(2); continue end
         local eg = eggs[1]
-        setStatus("วิ่งไปขโมย "..eg.owner.." ["..eg.rarity.."] "..eg.dist.."m")
+        setStatus("วิ่งไปขโมย "..eg.cat.." ["..eg.rarity.."] "..eg.dist.."m")
         walkTo(eg.pos,20)
         if not pcall(ES.CarryFieldEgg, eg.uid) then
             pcall(function() NET:FindFirstChild("RF/EggWorld/AskFieldEggCarry"):InvokeServer(eg.uid) end)
@@ -471,19 +497,19 @@ local function buildStealPanel()
         strip.BackgroundColor3=RARITY_COLOR[egg.rarity] or Color3.fromRGB(200,200,200)
         strip.BorderSizePixel=0; Instance.new("UICorner",strip).CornerRadius=UDim.new(0,2)
 
-        -- owner + rarity
+        -- creature name + rarity + area + distance
         local nameLbl = Instance.new("TextLabel",row)
-        nameLbl.Size=UDim2.new(0,120,0,20); nameLbl.Position=UDim2.new(0,10,0,2)
-        nameLbl.BackgroundTransparency=1; nameLbl.Text=egg.owner
+        nameLbl.Size=UDim2.new(0,145,0,20); nameLbl.Position=UDim2.new(0,10,0,1)
+        nameLbl.BackgroundTransparency=1; nameLbl.Text=egg.cat
         nameLbl.Font=Enum.Font.GothamBold; nameLbl.TextSize=12
         nameLbl.TextColor3=Color3.fromRGB(220,220,220); nameLbl.TextXAlignment=Enum.TextXAlignment.Left
         nameLbl.TextTruncate=Enum.TextTruncate.AtEnd
 
         local rarLbl = Instance.new("TextLabel",row)
-        rarLbl.Size=UDim2.new(0,120,0,16); rarLbl.Position=UDim2.new(0,10,0,22)
+        rarLbl.Size=UDim2.new(0,145,0,16); rarLbl.Position=UDim2.new(0,10,0,21)
         rarLbl.BackgroundTransparency=1
-        rarLbl.Text=(RARITY_LABEL[egg.rarity] or egg.rarity).." · "..egg.dist.."m"
-        rarLbl.Font=Enum.Font.Gotham; rarLbl.TextSize=11
+        rarLbl.Text=(RARITY_LABEL[egg.rarity] or egg.rarity).." · "..egg.area.." · "..egg.dist.."m"
+        rarLbl.Font=Enum.Font.Gotham; rarLbl.TextSize=10
         rarLbl.TextColor3=RARITY_COLOR[egg.rarity] or Color3.fromRGB(180,180,180)
         rarLbl.TextXAlignment=Enum.TextXAlignment.Left
 
@@ -585,11 +611,14 @@ stealTab:CreateToggle({
 stealTab:CreateDivider({text="เลือกไข่"})
 stealTab:CreateDropdown({
     name="Min Rarity", description="ไม่ขโมยไข่ที่ต่ำกว่าระดับนี้",
-    options={"ทุกระดับ","Uncommon+","Rare+","Epic+","Legendary+","Divine+"},
+    options={"ทุกระดับ","Uncommon+","Rare+","Epic+","Legendary+","Mythic+","Cosmic+","Secret+","Eternal+","Divine+"},
     value="ทุกระดับ", flag="MinRarity",
     callback=function(v)
-        local map = {["ทุกระดับ"]=1,["Uncommon+"]=2,["Rare+"]=3,
-                     ["Epic+"]=4,["Legendary+"]=5,["Divine+"]=6}
+        local map = {
+            ["ทุกระดับ"]=1,["Uncommon+"]=2,["Rare+"]=3,["Epic+"]=4,
+            ["Legendary+"]=5,["Mythic+"]=6,["Cosmic+"]=7,
+            ["Secret+"]=8,["Eternal+"]=9,["Divine+"]=10,
+        }
         minRarity = map[v] or 1
     end,
 })
