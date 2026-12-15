@@ -197,9 +197,9 @@ local function updateEsp()
 end
 
 -- ======= SINGLETON CLEANUP =======
-if getgenv()._SAEHubWin then
-    pcall(function() getgenv()._SAEHubWin:Destroy() end)
-    getgenv()._SAEHubWin = nil
+if getgenv()._SAEHubGui then
+    pcall(function() getgenv()._SAEHubGui:Destroy() end)
+    getgenv()._SAEHubGui = nil
 end
 
 -- ======= UI =======
