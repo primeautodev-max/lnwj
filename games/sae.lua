@@ -7,7 +7,8 @@ local RS      = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local lp      = Players.LocalPlayer
 
-local ES = require(RS.Client.EggState)
+local ES  = require(RS.Client.EggState)
+local NET = RS.Packages.Networking
 
 -- ======= HELPERS =======
 local function getChar() return lp.Character end
@@ -88,17 +89,54 @@ local function getHomePos()
     return n > 0 and (sum / n) or nil
 end
 
+-- ======= TREADMILL HELPERS =======
+local function getMyPlot()
+    local plots = workspace:FindFirstChild("Plots")
+    if not plots then return nil end
+    for _, plot in plots:GetChildren() do
+        local sign = plot:FindFirstChild("PlotSign", true)
+        if sign then
+            local nameLabel = sign:FindFirstChild("PlayerName", true)
+            if nameLabel and nameLabel.Text == lp.Name then
+                return plot
+            end
+        end
+    end
+    return nil
+end
+
+local function getTreadmillPos()
+    local plot = getMyPlot()
+    if not plot then return nil end
+    local tb = plot:FindFirstChild("TreadmillBottom", true)
+    return tb and tb.Position or nil
+end
+
 -- ======= STATE =======
 local autoSteal = false
 local stealThr  = nil
 local stolen    = 0
 local statEl    = nil
 local statusEl  = nil
+
+local autoTread   = false
+local treadThr    = nil
+local treadStat   = 0
+local treadStatEl = nil
+local treadStEl   = nil
+
 local espOn     = false
 local espLabels = {}
 
+local evSpeedGained = NET:FindFirstChild("RE/Treadmill/SpeedGained")
+local rfAskDoff     = NET:FindFirstChild("RF/Treadmill/AskDoff")
+
 local function setStatus(text)
     if statusEl then pcall(function() statusEl:Set(text) end) end
+end
+
+local function setTreadStatus(text)
+    if treadStEl then pcall(function() treadStEl:Set(text) end) end
 end
 
 -- ======= STEAL LOOP =======
@@ -153,6 +191,32 @@ local function stealLoop()
     setStatus("หยุดทำงาน")
     local hum, hrp = getHum(), getHRP()
     if hum and hrp then hum:MoveTo(hrp.Position) end
+end
+
+-- ======= TREADMILL LOOP =======
+local function treadLoop()
+    local pos = getTreadmillPos()
+    if not pos then
+        setTreadStatus("ไม่เจอ treadmill")
+        return
+    end
+
+    setTreadStatus("กำลังเดินไป treadmill...")
+    walkTo(pos, 20)
+    setTreadStatus("บน treadmill ✓ กำลังฝึก")
+
+    while autoTread do
+        local hrp = getHRP()
+        if hrp and (hrp.Position - pos).Magnitude > 15 then
+            setTreadStatus("หลุดออกมา กำลังกลับ...")
+            walkTo(pos, 20)
+            setTreadStatus("บน treadmill ✓ กำลังฝึก")
+        end
+        task.wait(3)
+    end
+
+    pcall(function() rfAskDoff:InvokeServer() end)
+    setTreadStatus("หยุดแล้ว")
 end
 
 -- ======= ESP =======
@@ -212,11 +276,14 @@ local window = Rayfield:CreateWindow({
         fileName   = "config",
     },
 })
+getgenv()._SAEHubGui = window.screenGui
 
-local stealTab = window:CreateTab({ name = "Auto Steal", icon = "arrow-right-left" })
-local espTab   = window:CreateTab({ name = "ESP",        icon = "eye" })
-local infoTab  = window:CreateTab({ name = "Info",       icon = "info" })
+local stealTab = window:CreateTab({ name = "Auto Steal",  icon = "arrow-right-left" })
+local treadTab = window:CreateTab({ name = "Treadmill",   icon = "run" })
+local espTab   = window:CreateTab({ name = "ESP",         icon = "eye" })
+local infoTab  = window:CreateTab({ name = "Info",        icon = "info" })
 
+-- ---- Auto Steal Tab ----
 stealTab:CreateToggle({
     name        = "เปิด Auto Steal",
     description = "วิ่งไปขโมยไข่ศัตรูและวิ่งกลับบ้านอัตโนมัติ",
@@ -236,11 +303,8 @@ stealTab:CreateToggle({
 })
 
 stealTab:CreateDivider({ text = "สถานะ" })
-
 statusEl = stealTab:CreateStat({ name = "สถานะ", value = "พร้อมใช้งาน ✓" })
-
 stealTab:CreateDivider({ text = "สถิติ" })
-
 statEl = stealTab:CreateStat({ name = "ไข่ที่ขโมยได้", value = 0 })
 
 stealTab:CreateButton({
@@ -251,6 +315,38 @@ stealTab:CreateButton({
     end,
 })
 
+-- ---- Treadmill Tab ----
+treadTab:CreateToggle({
+    name        = "Auto Treadmill",
+    description = "เดินขึ้น treadmill และฝึกอัตโนมัติ",
+    value       = false,
+    flag        = "AutoTreadmill",
+    callback    = function(v)
+        autoTread = v
+        if v then
+            if treadThr then task.cancel(treadThr) end
+            treadStat = 0
+            if treadStatEl then pcall(function() treadStatEl:Set(0) end) end
+            treadThr = task.spawn(treadLoop)
+        else
+            if treadThr then task.cancel(treadThr); treadThr = nil end
+            setTreadStatus("หยุดแล้ว")
+        end
+    end,
+})
+
+treadTab:CreateDivider({ text = "สถานะ" })
+treadStEl   = treadTab:CreateStat({ name = "สถานะ",       value = "พร้อมใช้งาน ✓" })
+treadStatEl = treadTab:CreateStat({ name = "Speed ที่ได้", value = 0 })
+
+if evSpeedGained then
+    STATE.connect(evSpeedGained.OnClientEvent, function()
+        treadStat += 1
+        if treadStatEl then pcall(function() treadStatEl:Set(treadStat) end) end
+    end)
+end
+
+-- ---- ESP Tab ----
 espTab:CreateToggle({
     name        = "Egg ESP",
     description = "แดง = ขโมยได้  เขียว = ของเรา",
@@ -267,9 +363,10 @@ espTab:CreateButton({
     callback = function() pcall(updateEsp) end,
 })
 
+-- ---- Info Tab ----
 infoTab:CreateSection({ name = "วิธีใช้" })
 infoTab:CreateDivider({ text = "1. โหลด Pulse ก่อนเสมอ" })
-infoTab:CreateDivider({ text = "2. เปิด Auto Steal" })
+infoTab:CreateDivider({ text = "2. เปิด Auto Steal หรือ Treadmill" })
 infoTab:CreateDivider({ text = "3. สคริปวิ่งเองอัตโนมัติ" })
 
 task.spawn(function()
