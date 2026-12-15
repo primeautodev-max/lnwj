@@ -93,34 +93,51 @@ local autoSteal = false
 local stealThr  = nil
 local stolen    = 0
 local statEl    = nil
+local statusEl  = nil
 local espOn     = false
 local espLabels = {}
+
+local function setStatus(text)
+    if statusEl then pcall(function() statusEl:Set(text) end) end
+end
 
 -- ======= STEAL LOOP =======
 local function stealLoop()
     while autoSteal do
-        if not isAlive() then task.wait(2); continue end
+        if not isAlive() then
+            setStatus("ตายแล้ว รอ respawn...")
+            task.wait(2)
+            continue
+        end
 
         local ok1, cs = pcall(ES.ReadCarryState)
         if ok1 and cs and cs.IsCarrying then
             local home = getHomePos()
             if home then
+                setStatus("กำลังวิ่งกลับบ้าน...")
                 walkTo(home, 25)
                 task.wait(0.3)
                 pcall(ES.DropFieldEgg)
                 stolen += 1
                 if statEl then pcall(function() statEl:Set(stolen) end) end
+                setStatus("วางไข่แล้ว รอรอบถัดไป")
                 task.wait(1)
             else
+                setStatus("ไม่เจอบ้าน...")
                 task.wait(2)
             end
             continue
         end
 
         local eggs = getEnemyEggs()
-        if #eggs == 0 then task.wait(2); continue end
+        if #eggs == 0 then
+            setStatus("รอไข่ศัตรู... (0 ไข่)")
+            task.wait(2)
+            continue
+        end
 
         local target = eggs[1]
+        setStatus("วิ่งไปขโมย (" .. #eggs .. " ไข่) ระยะ " .. math.round(target.dist) .. " studs")
         walkTo(target.pos, 20)
 
         local ok2 = pcall(ES.CarryFieldEgg, target.uid)
@@ -133,6 +150,7 @@ local function stealLoop()
         task.wait(0.5)
     end
 
+    setStatus("หยุดทำงาน")
     local hum, hrp = getHum(), getHRP()
     if hum and hrp then hum:MoveTo(hrp.Position) end
 end
@@ -203,11 +221,17 @@ stealTab:CreateToggle({
         if v then
             if stealThr then task.cancel(stealThr) end
             stealThr = task.spawn(stealLoop)
+            setStatus("เริ่มทำงาน...")
         else
             if stealThr then task.cancel(stealThr); stealThr = nil end
+            setStatus("หยุดทำงาน")
         end
     end,
 })
+
+stealTab:CreateDivider({ text = "สถานะ" })
+
+statusEl = stealTab:CreateStat({ name = "สถานะ", value = "พร้อมใช้งาน ✓" })
 
 stealTab:CreateDivider({ text = "สถิติ" })
 
@@ -248,3 +272,10 @@ task.spawn(function()
         task.wait(2)
     end
 end)
+
+-- แจ้งเตือนเมื่อโหลดสำเร็จ
+Rayfield:Notify({
+    title   = "SAE Hub",
+    content = "โหลดสำเร็จแล้ว ✓  สถานะ: พร้อมใช้งาน",
+    duration = 5,
+})
