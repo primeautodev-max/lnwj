@@ -70,6 +70,14 @@ local RARITY_COLOR = {
     LightDark = Color3.fromRGB(255,60,180),
 }
 
+local RARITY_RANK = {
+    Common=1, Uncommon=2, Rare=3, Epic=4,
+    Legendary=5, Divine=6, Titan=7, LightDark=8,
+}
+
+local minRarity    = 1       -- 1=Any
+local priorityMode = "near"  -- "near"|"rare"|"smart"
+
 local fieldEggCache = {}  -- uid -> rarity
 local function refreshFieldEggCache()
     local ok, data = pcall(function() return ES.ReadFieldEggs().Records end)
@@ -100,13 +108,29 @@ local function getEnemyEggs()
             for _, p in Players:GetPlayers() do
                 if tostring(p.UserId) == ownerId then ownerName = p.Name; break end
             end
-            table.insert(list, {
-                uid=uid, pos=pos, rarity=rarity,
-                owner=ownerName, dist=math.round((hrp.Position - pos).Magnitude),
-            })
+            local rank = RARITY_RANK[rarity] or 1
+            if rank >= minRarity then
+                table.insert(list, {
+                    uid=uid, pos=pos, rarity=rarity, rank=rank,
+                    owner=ownerName, dist=math.round((hrp.Position - pos).Magnitude),
+                })
+            end
         end
     end
-    table.sort(list, function(a,b) return a.dist < b.dist end)
+    if priorityMode == "rare" then
+        table.sort(list, function(a,b)
+            if a.rank ~= b.rank then return a.rank > b.rank end
+            return a.dist < b.dist
+        end)
+    elseif priorityMode == "smart" then
+        table.sort(list, function(a,b)
+            local sa = a.rank * 25 - a.dist * 0.08
+            local sb = b.rank * 25 - b.dist * 0.08
+            return sa > sb
+        end)
+    else
+        table.sort(list, function(a,b) return a.dist < b.dist end)
+    end
     return list
 end
 
@@ -557,6 +581,27 @@ stealTab:CreateToggle({
 stealTab:CreateToggle({
     name="หลบกับดัก", description="กระโดดข้ามกับดักที่ active ขณะวิ่ง", value=false, flag="TrapAvoid",
     callback=function(v) trapAvoid=v end,
+})
+stealTab:CreateDivider({text="เลือกไข่"})
+stealTab:CreateDropdown({
+    name="Min Rarity", description="ไม่ขโมยไข่ที่ต่ำกว่าระดับนี้",
+    options={"ทุกระดับ","Uncommon+","Rare+","Epic+","Legendary+","Divine+"},
+    value="ทุกระดับ", flag="MinRarity",
+    callback=function(v)
+        local map = {["ทุกระดับ"]=1,["Uncommon+"]=2,["Rare+"]=3,
+                     ["Epic+"]=4,["Legendary+"]=5,["Divine+"]=6}
+        minRarity = map[v] or 1
+    end,
+})
+stealTab:CreateDropdown({
+    name="Priority Mode", description="ลำดับการเลือกไข่",
+    options={"ใกล้ที่สุด","แรร์ที่สุด","Smart (แรร์+ใกล้)"},
+    value="ใกล้ที่สุด", flag="StealPriority",
+    callback=function(v)
+        if v == "แรร์ที่สุด" then priorityMode="rare"
+        elseif v == "Smart (แรร์+ใกล้)" then priorityMode="smart"
+        else priorityMode="near" end
+    end,
 })
 stealTab:CreateDivider({text="สถานะ"})
 statusEl = stealTab:CreateStat({name="สถานะ", value="พร้อมใช้งาน ✓"})
