@@ -196,6 +196,12 @@ local function updateEsp()
     end
 end
 
+-- ======= SINGLETON CLEANUP =======
+if getgenv()._SAEHubWin then
+    pcall(function() getgenv()._SAEHubWin:Destroy() end)
+    getgenv()._SAEHubWin = nil
+end
+
 -- ======= UI =======
 local window = Rayfield:CreateWindow({
     name          = "SAE Hub",
