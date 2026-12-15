@@ -273,9 +273,5 @@ task.spawn(function()
     end
 end)
 
--- แจ้งเตือนเมื่อโหลดสำเร็จ
-Rayfield:Notify({
-    title   = "SAE Hub",
-    content = "โหลดสำเร็จแล้ว ✓  สถานะ: พร้อมใช้งาน",
-    duration = 5,
-})
+-- โหลดสำเร็จ
+print("[SAE Hub] โหลดสำเร็จ ✓")
